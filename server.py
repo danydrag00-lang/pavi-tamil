@@ -39,18 +39,12 @@ def worker(job, folder, media):
     try:
         output=folder/"output"
         output.mkdir()
-        runner = """import sys
-from pipeline import sravaani
-from pipeline.transcribe import main
-sravaani.MODEL_ID = sys.argv[1]
-main(sys.argv[2:])
-"""
         env = os.environ.copy()
         for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACEHUB_API_TOKEN"):
             env.pop(key, None)
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONUNBUFFERED="1", PYTHONPATH=str(ENGINE))
         update(job, state="processing", message="Loading SraVaani speech model…")
-        cmd=[str(PYTHON), "-c", runner, str(model_path()), str(media), "--out", str(output), "--threads", str(max(1, min(8, os.cpu_count() or 2)))]
+        cmd=[str(PYTHON), str(ROOT/"local_runner.py"), str(model_path()), str(media), "--out", str(output), "--threads", str(max(1, min(8, os.cpu_count() or 2)))]
         tail=[]
         with subprocess.Popen(cmd, cwd=ENGINE, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace", bufsize=1) as proc:
@@ -68,7 +62,7 @@ main(sys.argv[2:])
         expected=["tamil.txt","tanglish.txt","subtitles.srt","words.json"]
         result={name:(dest/name).read_text(encoding="utf-8") for name in expected}
         if not result["tamil.txt"].strip() or not json.loads(result["words.json"]):
-            raise RuntimeError("No recognisable speech was returned.")
+            raise RuntimeError("No recognisable speech was returned. Check the clip contains audible speech; for very short clips try including a little more of the original sentence.")
         update(job, state="complete", progress=100, message="Transcription complete. Review the captions before publishing.", result=result)
     except Exception as exc:
         update(job,state="failed",message=str(exc)[:1500])
