@@ -7,12 +7,12 @@ function stringify(cues){let old=-1;return cues.map((c,i)=>{let a=ms(c.start),b=
 return{ms,format,parse,stringify}})();
 if(typeof module!=='undefined')module.exports=SRT;
 if(typeof document!=='undefined'){
-const $=id=>document.getElementById(id);let cues=[],current='srt',texts={tamil:'',tanglish:''},words=null,mediaUrl=null,player=null,mediaName='pavi-tamil';
+const $=id=>document.getElementById(id);let cues=[],current='srt',texts={tamil:'',tanglish:''},words=null,mediaUrl=null,player=null,mediaName='pavi-tamil',selectedMedia=null,engineReady=false,processing=false;
 const status=(s,err=false)=>{$('status').textContent=s;$('status').classList.toggle('error',err)};
 const text=(tag,value,cls)=>{let el=document.createElement(tag);el.textContent=value;if(cls)el.className=cls;return el};
-function setMedia(file){if(!file)return;if(mediaUrl)URL.revokeObjectURL(mediaUrl);mediaUrl=URL.createObjectURL(file);mediaName=file.name.replace(/\.[^.]+$/,'');const aud=file.type.startsWith('audio/')||/\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(file.name);$('audio').hidden=!aud;$('video').hidden=aud;if(player){player.pause();player.removeAttribute('src');player.load()}player=aud?$('audio'):$('video');player.src=mediaUrl;$('filename').textContent=file.name;$('drop').hidden=true;$('mediaWrap').hidden=false}
+function setMedia(file){if(!file||processing)return;selectedMedia=file;syncButton();if(mediaUrl)URL.revokeObjectURL(mediaUrl);mediaUrl=URL.createObjectURL(file);mediaName=file.name.replace(/\.[^.]+$/,'');const aud=file.type.startsWith('audio/')||/\.(mp3|m4a|wav|ogg|opus|aac|flac)$/i.test(file.name);$('audio').hidden=!aud;$('video').hidden=aud;if(player){player.pause();player.removeAttribute('src');player.load()}player=aud?$('audio'):$('video');player.src=mediaUrl;$('filename').textContent=file.name;$('drop').hidden=true;$('mediaWrap').hidden=false}
 $('media').onchange=e=>setMedia(e.target.files[0]);$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')};$('drop').ondragleave=()=> $('drop').classList.remove('drag');$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');setMedia(e.dataTransfer.files[0])};
-$('remove').onclick=()=>{if(player){player.pause();player.removeAttribute('src');player.load()}if(mediaUrl)URL.revokeObjectURL(mediaUrl);player=null;mediaUrl=null;$('media').value='';$('mediaWrap').hidden=true;$('drop').hidden=false};
+$('remove').onclick=()=>{if(processing)return;selectedMedia=null;syncButton();if(player){player.pause();player.removeAttribute('src');player.load()}if(mediaUrl)URL.revokeObjectURL(mediaUrl);player=null;mediaUrl=null;$('media').value='';$('mediaWrap').hidden=true;$('drop').hidden=false};
 function render(){const container=$('cues');container.replaceChildren();$('empty').hidden=cues.length>0;$('cueCount').textContent=cues.length+' caption'+(cues.length===1?'':'s');cues.forEach((c,i)=>{let card=document.createElement('div');card.className='cue';let top=document.createElement('div');top.className='cue-top';top.append(text('span',String(i+1),'cue-no'));for(let k of ['start','end']){const input=document.createElement('input');input.className='time';input.value=c[k];input.setAttribute('aria-label','Caption '+(i+1)+' '+k+' time');input.oninput=()=>{c[k]=input.value};top.append(input)}const seek=text('button','Play','quiet');seek.onclick=()=>{if(!player){status('Choose a recording first.',true);return}try{player.currentTime=SRT.ms(c.start)/1000;player.play().catch(()=>status('Playback could not start.',true))}catch(e){status(e.message,true)}};const del=text('button','Delete','quiet');del.onclick=()=>{cues.splice(i,1);render()};top.append(seek,del);let area=document.createElement('textarea');area.value=c.text;area.setAttribute('aria-label','Caption '+(i+1)+' text');area.oninput=()=>c.text=area.value;card.append(top,area);container.append(card)})}
 function switchTab(t){if(current==='tamil'||current==='tanglish')texts[current]=$('transcript').value;current=t;document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));$('srtPane').hidden=t!=='srt';$('textPane').hidden=!['tamil','tanglish'].includes(t);$('wordsPane').hidden=t!=='words';if(t==='tamil'||t==='tanglish'){$('transcript').value=texts[t];$('textLabel').textContent=t==='tamil'?'Tamil transcript':'Tanglish transcript'}$('export').textContent={srt:'Download SRT',tamil:'Download Tamil TXT',tanglish:'Download Tanglish TXT',words:'Download JSON'}[t]}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
@@ -21,5 +21,57 @@ $('import').onchange=async e=>{let errors=[],count=0,target=current;for(let file
 function output(){if(current==='srt'){if(!cues.length)throw Error('Add or import captions first.');if(player&&Number.isFinite(player.duration)&&cues.some(c=>SRT.ms(c.end)>player.duration*1000+100))throw Error('A caption extends past the recording duration.');return[SRT.stringify(cues),'srt','text/plain']}if(current==='words'){if(!words)throw Error('Import word timings first.');return[JSON.stringify(words,null,2),'json','application/json']}const raw=$('transcript').value;if(!raw.trim())throw Error('Import or enter a transcript first.');return[raw,'txt','text/plain']}
 $('export').onclick=()=>{try{let [raw,ext,mime]=output();let url=URL.createObjectURL(new Blob([raw],{type:mime+';charset=utf-8'}));let a=document.createElement('a');a.href=url;a.download=mediaName+'_'+current+'.'+ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status('Download prepared.')}catch(e){status(e.message,true)}};
 $('copy').onclick=async()=>{try{const [raw]=output();await navigator.clipboard.writeText(raw);status('Copied to clipboard.')}catch(e){status(e.message,true)}};
+function syncButton(){if($('transcribe'))$('transcribe').disabled=!engineReady||!selectedMedia||processing}
+const isLocal=location.hostname==='127.0.0.1'&&location.port==='8768';
+$('localControls').hidden=!isLocal;
+$('remoteControls').hidden=isLocal;
+$('engineState').textContent=isLocal?'Connecting…':'Local engine required';
+async function health(){
+  if(!isLocal)return;
+  try{
+    const response=await fetch('/api/health',{cache:'no-store'});
+    if(!response.ok)throw Error('Engine API unavailable');
+    const data=await response.json();engineReady=data.ready&&!data.busy;
+    $('engineState').textContent=data.ready?(data.busy?'Engine busy':'Model ready'):'Setup required';
+    $('engineHelp').textContent=data.ready?'Upload a recording (up to 512 MB) and transcribe privately using SraVaani.':'Run bash setup.sh in the repository folder, then restart the server.';
+  }catch(e){engineReady=false;$('engineState').textContent='Engine unavailable';$('engineHelp').textContent=e.message}
+  syncButton();
+}
+function setJob(message,value){$('jobState').textContent=message;$('progress').hidden=false;$('progress').value=value||0}
+function jobPending(){processing=true;syncButton();$('remove').disabled=true;$('media').disabled=true;$('import').disabled=true}
+function jobDone(){processing=false;$('remove').disabled=false;$('media').disabled=false;$('import').disabled=false;health()}
+$('transcribe').onclick=async()=>{
+  if(!selectedMedia||!engineReady||processing)return;
+  if(selectedMedia.size>512*1024*1024){status('Maximum recording size is 512 MB.',true);return}
+  if(cues.length||texts.tamil||texts.tanglish||words||$('transcript').value){
+    if(!confirm('Replace the existing transcript and captions with this new recording? Download any edits first.'))return;
+  }
+  jobPending();setJob('Sending recording to your local engine…',0);
+  try{
+    const response=await fetch('/api/transcribe',{method:'POST',headers:{'X-Pavi-Request':'1','X-Pavi-Filename':encodeURIComponent(selectedMedia.name),'Content-Type':'application/octet-stream'},body:selectedMedia});
+    const submitted=await response.json();
+    if(!response.ok)throw Error(submitted.error||'Upload failed.');
+    let result;
+    while(true){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      const poll=await fetch('/api/jobs/'+submitted.job_id,{cache:'no-store'});
+      if(!poll.ok)throw Error('Unable to retrieve job status.');
+      const job=await poll.json();setJob(job.message,job.progress);
+      if(job.state==='failed')throw Error(job.message);
+      if(job.state==='complete'){result=job.result;break}
+    }
+    const nextCues=SRT.parse(result['subtitles.srt']);
+    const nextWords=JSON.parse(result['words.json']);
+    if(!Array.isArray(nextWords)||!nextWords.length)throw Error('No word timings were returned.');
+    // Switch away before overwriting saved text for the visible text tab.
+    switchTab('srt');cues=nextCues;texts={tamil:result['tamil.txt'],tanglish:result['tanglish.txt']};words=nextWords;
+    $('transcript').value='';
+    $('wordPreview').textContent=JSON.stringify(words.slice(0,100),null,2)+(words.length>100?'\n… (preview limited to 100 entries)':'');
+    render();status('SraVaani transcript generated. Review Tamil, Tanglish and subtitles before exporting.');
+    setJob('Transcription complete',100);
+  }catch(e){setJob('Transcription failed: '+e.message,0);status(e.message,true)}
+  finally{jobDone()}
+};
+health();
 render();
 }
