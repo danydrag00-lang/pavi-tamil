@@ -16,9 +16,9 @@
 <section id="correctionPanel" class="correction" aria-label="Find and replace">
 <div class="correction-head"><h3>Word correction</h3><span id="matchCount" class="fine" aria-live="polite">Enter a word to find</span></div>
 <div class="correction-fields"><label>Find word or phrase<input id="findWord" type="text" placeholder="e.g. வணகம்" autocomplete="off"></label><label>Replace with<input id="replaceWord" type="text" placeholder="e.g. வணக்கம்" autocomplete="off"></label></div>
-<div class="correction-settings"><label class="check-option"><input type="checkbox" id="wholeWord" checked> Whole words</label><label class="check-option"><input type="checkbox" id="allFormats" checked> Across Tamil, Tanglish & subtitles</label></div>
+<div class="correction-settings"><label class="check-option"><input type="checkbox" id="wholeWord"> Whole words</label><label class="check-option"><input type="checkbox" id="allFormats" checked> Across Tamil, Tanglish & subtitles</label></div>
 <div class="correction-actions"><button class="btn secondary" id="findNext" disabled>Find next</button><button class="btn secondary" id="replaceOnce" disabled>Replace once</button><button class="btn primary" id="replaceAll" disabled>Replace throughout</button><button class="quiet" id="undoCorrection" disabled>Undo correction</button></div>
-<p class="fine correction-note">Replace once applies to the selected match in the current tab. Throughout replaces every exact match in the chosen scope. Original word timings are preserved.</p>
+<p class="fine correction-note">Find next opens the matching subtitle or transcript. Replace once changes the selected occurrence; throughout changes all matches in the chosen scope. Timings remain unchanged.</p>
 </section>
 <div id="srtPane"><div class="toolbar"><span id="cueCount">0 captions</span><button id="add" class="quiet">+ Add caption</button></div><div id="empty" class="empty"><span class="emptyicon">≡</span><h3>Your captions appear here</h3><p>Import an SRT file from Colab, or add a caption manually.</p></div><div id="cues" class="cues"></div></div>
 <div id="textPane" hidden><label id="textLabel" for="transcript">Tamil transcript</label><textarea id="transcript" placeholder="Import or paste a transcript…"></textarea></div>
@@ -26,4 +26,4 @@
 <div class="status" role="status" id="status" aria-live="polite">No transcript imported yet.</div>
 <div class="export"><button class="btn secondary" id="copy">Copy text</button><button class="btn primary" id="export">Download SRT</button></div>
 </section>
-</div><footer>Local transcription runs on your Mac, with no recording retained after processing. Colab remains an optional manual workflow; free runtime availability varies. <a href="https://github.com/namitha393/tamil-transcribe" target="_blank" rel="noopener">Original pipeline ↗</a></footer></main><script src="app.js"></script></body></html>
+</div><footer>Local transcription runs on your Mac, with no recording retained after processing. Colab remains an optional manual workflow; free runtime availability varies. <a href="https://github.com/namitha393/tamil-transcribe" target="_blank" rel="noopener">Original pipeline ↗</a></footer></main><script src="app.js?v=correction-2"></script></body></html>

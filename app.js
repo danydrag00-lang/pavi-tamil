@@ -6,12 +6,39 @@ function parse(raw){const src=raw.replace(/^\uFEFF/,'').replace(/\r/g,'').trim()
 function stringify(cues){let old=-1;return cues.map((c,i)=>{let a=ms(c.start),b=ms(c.end);if(b<=a)throw Error('Caption '+(i+1)+': end must follow start.');if(a<old)throw Error('Caption '+(i+1)+': overlaps previous caption.');if(!c.text.trim())throw Error('Caption '+(i+1)+' is empty.');old=b;return (i+1)+'\n'+format(a)+' --> '+format(b)+'\n'+c.text.trim()+'\n'}).join('\n')}
 return{ms,format,parse,stringify}})();
 const Correction=(()=>{
-function matches(value,needle,whole=true){
-  if(!needle.trim())return [];
-  const escaped=needle.replace(/[.*+?^$\{\}()|[\]\\]/g, ch=>'\\'+ch);
-  const word='[\\p{L}\\p{M}\\p{N}_]';
-  const re=new RegExp(whole?'(?<!'+word+')'+escaped+'(?!'+word+')':escaped,'gu');
-  return Array.from(value.matchAll(re),m=>({start:m.index,end:m.index+m[0].length}));
+const word=/[\p{L}\p{M}\p{N}_]/u;
+const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
+function normalized(value){
+  const pieces=segmenter?Array.from(segmenter.segment(value),p=>({text:p.segment,index:p.index})):
+    Array.from(value.matchAll(/\P{M}\p{M}*|\p{M}+/gu),m=>({text:m[0],index:m.index}));
+  let text='',starts=[],ends=[];
+  for(const p of pieces){
+    const part=p.text.normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g,'').replace(/\s/g,' ').toLowerCase();
+    for(const ch of part){
+      if(ch===' '&&text.endsWith(' ')){ends[ends.length-1]=p.index+p.text.length;continue}
+      text+=ch;
+      for(let k=0;k<ch.length;k++){starts.push(p.index);ends.push(p.index+p.text.length)}
+    }
+  }
+  return{text,starts,ends};
+}
+function matches(value,needle,whole=false){
+  const hay=normalized(value),query=normalized(needle.trim()).text.trim();
+  if(!query)return [];
+  const results=[];
+  let start=0,lastOriginalEnd=0;
+  while(start<=hay.text.length-query.length){
+    const i=hay.text.indexOf(query,start);if(i===-1)break;
+    const end=i+query.length;
+    const prev=i>0?hay.text.charCodeAt(i-1):0;
+    const before=i>0?String.fromCodePoint(hay.text.codePointAt(prev>=0xDC00&&prev<=0xDFFF&&i>1?i-2:i-1)):'';
+    const after=end<hay.text.length?String.fromCodePoint(hay.text.codePointAt(end)):'';
+    const a=hay.starts[i],b=hay.ends[end-1];
+    if((!whole||(!word.test(before)&&!word.test(after)))&&a>=lastOriginalEnd){
+      results.push({start:a,end:b});lastOriginalEnd=b;start=end;
+    }else start=i+1;
+  }
+  return results;
 }
 function replaceMatches(value,found,replacement){
   let result='',offset=0;
@@ -40,32 +67,51 @@ function snapshot(){saveVisibleText();return {tamil:texts.tamil,tanglish:texts.t
 function documents(all){
   saveVisibleText();
   const docs=[];
-  if(all||current==='srt')cues.forEach((c,i)=>docs.push({kind:'srt',index:i,value:c.text}));
-  for(const k of ['tamil','tanglish'])if(all||current===k)docs.push({kind:k,index:0,value:texts[k]});
+  const order=all?['srt','tamil','tanglish']:[current];
+  for(const k of order){
+    if(k==='srt')cues.forEach((c,i)=>docs.push({kind:'srt',index:i,value:c.text}));
+    else if(k==='tamil'||k==='tanglish')docs.push({kind:k,index:0,value:texts[k]});
+  }
   return docs;
 }
-function collect(all){
+function collect(all=$('allFormats').checked){
   const needle=$('findWord').value,whole=$('wholeWord').checked;
   return documents(all).flatMap(doc=>Correction.matches(doc.value,needle,whole).map(m=>({...doc,...m})));
 }
 function refreshCorrection(){
   const isWordTab=current==='words';$('correctionPanel').hidden=isWordTab;
   if(isWordTab)return;
-  const scoped=collect($('allFormats').checked),here=collect(false);
-  const needle=$('findWord').value;
-  $('matchCount').textContent=needle.trim()?scoped.length+' match'+(scoped.length===1?'':'es')+( $('allFormats').checked?' across formats':' in this tab'):'Enter a word to find';
-  $('findNext').disabled=!here.length||processing;
-  $('replaceOnce').disabled=!here.length||processing;
-  $('replaceAll').disabled=!scoped.length||processing;
+  const matches=collect(),needle=$('findWord').value.trim();
+  $('matchCount').textContent=needle?(matches.length?matches.length+' match'+(matches.length===1?'':'es'):'No matches')+($('allFormats').checked?' across formats':' in this tab'):'Enter a word to find';
+  // Allow a click even when no match exists: show actionable feedback rather than a silent disabled control.
+  for(const id of ['findNext','replaceOnce','replaceAll'])$(id).disabled=processing;
   $('undoCorrection').disabled=!undoState||processing;
 }
-function findNext(){
-  const here=collect(false);if(!here.length)return;
-  const index=correctionSelected?here.findIndex(m=>m.kind===correctionSelected.kind&&m.index===correctionSelected.index&&m.start===correctionSelected.start&&m.value===correctionSelected.value):-1;
-  const m=here[(index+1)%here.length];correctionSelected=m;
+function noMatch(){
+  if(!$('findWord').value.trim())status('Enter the incorrect word or phrase in Find.',true);
+  else status('No matching text. Copy the word directly from the transcript, or turn off Whole words / enable all formats.',true);
+  refreshCorrection();
+}
+function sameMatch(a,b){return a&&b&&a.kind===b.kind&&a.index===b.index&&a.start===b.start&&a.end===b.end&&a.value===b.value}
+function revealMatch(m){
+  if(current!==m.kind)switchTab(m.kind);
+  correctionSelected=m;
   const element=m.kind==='srt'?$('cues').children[m.index]?.querySelector('textarea'):$('transcript');
-  if(element){element.focus();element.setSelectionRange(m.start,m.end);element.scrollIntoView({block:'nearest',behavior:'smooth'})}
-  status('Match '+((index+1)%here.length+1)+' of '+here.length+' in this tab.');
+  document.querySelectorAll('.cue.active').forEach(el=>el.classList.remove('active'));
+  if(element){
+    if(m.kind==='srt')$('cues').children[m.index].classList.add('active');
+    element.focus();element.setSelectionRange(m.start,m.end);
+    element.scrollIntoView({block:'nearest',behavior:'smooth'});
+  }
+}
+function findNext(){
+  if(processing)return;
+  const found=collect();
+  if(!found.length){noMatch();return}
+  const i=correctionSelected?found.findIndex(m=>sameMatch(m,correctionSelected)):-1;
+  const index=(i+1)%found.length,m=found[index];
+  revealMatch(m);
+  status('Found '+(m.kind==='srt'?'subtitle '+(m.index+1):m.kind==='tamil'?'Tamil transcript':'Tanglish transcript')+' — selected “'+m.value.slice(m.start,m.end)+'”.');
 }
 function applySnapshot(s){
   texts.tamil=s.tamil;texts.tanglish=s.tanglish;
@@ -75,16 +121,11 @@ function applySnapshot(s){
 }
 function replaceWords(all){
   if(processing)return;
-  const before=snapshot();
-  const scope=collect(all&&$('allFormats').checked);
-  if(!scope.length)return;
-  let chosen=scope;
-  if(!all){
-    const m=correctionSelected&&scope.find(x=>x.kind===correctionSelected.kind&&x.index===correctionSelected.index&&x.start===correctionSelected.start&&x.end===correctionSelected.end&&x.value===correctionSelected.value);
-    chosen=[m||scope[0]];
-  }
+  const before=snapshot(),scope=collect();
+  if(!scope.length){noMatch();return}
   const replacement=$('replaceWord').value;
-  if(!replacement&& !confirm('Remove the selected matching text?'))return;
+  if(!replacement.trim()){status('Enter the corrected word in Replace with.',true);$('replaceWord').focus();return}
+  const chosen=all?scope:[scope.find(m=>sameMatch(m,correctionSelected))||scope[0]];
   const grouped=new Map();
   for(const m of chosen){const key=m.kind+'|'+m.index;if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(m)}
   const after={tamil:before.tamil,tanglish:before.tanglish,cues:before.cues.slice()};
@@ -94,12 +135,19 @@ function replaceWords(all){
   }
   if(JSON.stringify(before)===JSON.stringify(after)){status('No changes: the replacement is identical.');return}
   undoState={before,after};applySnapshot(after);
+  const first=chosen[0];
+  if(!all||current!==first.kind){
+    const value=first.kind==='srt'?after.cues[first.index]:after[first.kind];
+    revealMatch({...first,value,end:first.start+replacement.length});correctionSelected=null;
+  }
   status('Corrected '+chosen.length+' occurrence'+(chosen.length===1?'':'s')+'. Subtitle timecodes unchanged.');
 }
-$('findWord').oninput=()=>{correctionSelected=null;refreshCorrection()};
+$('findWord').addEventListener('input',()=>{correctionSelected=null;refreshCorrection()});
+$('findWord').addEventListener('change',()=>{correctionSelected=null;refreshCorrection()});
+$('findWord').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findNext()}});
 $('wholeWord').onchange=()=>{correctionSelected=null;refreshCorrection()};
-$('allFormats').onchange=refreshCorrection;
-$('transcript').oninput=refreshCorrection;
+$('allFormats').onchange=()=>{correctionSelected=null;refreshCorrection()};
+$('transcript').oninput=()=>{correctionSelected=null;refreshCorrection()};
 $('findNext').onclick=findNext;
 $('replaceOnce').onclick=()=>replaceWords(false);
 $('replaceAll').onclick=()=>replaceWords(true);
